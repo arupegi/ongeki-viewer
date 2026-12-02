@@ -238,3 +238,12 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 
 /* 保存データの状態 */
 .og-storage { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--color-background-muted); font-size: 13px; }
+
+/* スマホ幅で見出しが折り返さないように */
+.og-brand { flex-wrap: nowrap; }
+.og-brand > * { white-space: nowrap; }
+@media (max-width: 480px) {
+  .og-brand .og-sample { font-size: 10px; padding: 1px 6px; }
+  .og-brand > span:nth-child(2) { font-size: 15px; }
+  .og-top-inner { flex-wrap: nowrap; }
+}
