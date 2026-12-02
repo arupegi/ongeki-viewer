@@ -557,16 +557,33 @@
       }
       if (ack && !ack.ok) log('ビューアでの取り込みに失敗: ' + ack.message + '\nファイルとして保存します');
     }
+    // ビューアに直接送れなかったとき: 「データをコピー」（ホーム画面のアプリなどへ貼り付ける）と「ファイルに保存」を出す
     const json = JSON.stringify(data);
-    try { await navigator.clipboard.writeText(json); } catch (e) { /* クリップボード不可でも続行 */ }
-    const blob = new Blob([json], { type: 'application/json' });
-    const a = document.createElement('a');
     const ts = new Date().toISOString().slice(0, 16).replace(/[-:T]/g, '');
-    a.href = URL.createObjectURL(blob);
-    a.download = `ongeki-data-${ts}.json`;
-    document.body.appendChild(a); a.click(); a.remove();
-    box.textContent = `取得完了！\n${summary}\nJSONをダウンロードしました（クリップボードにもコピー済み）。\nビューアの「データ取り込み」で読み込んでください。\n次からはビューアの「オンゲキNETを開く」から開くと、自動で取り込まれます。（タップで閉じる）`;
-    box.onclick = () => box.remove();
+    const saveFile = () => {
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(new Blob([json], { type: 'application/json' }));
+      a.download = `ongeki-data-${ts}.json`;
+      document.body.appendChild(a); a.click(); a.remove();
+    };
+    box.textContent = `取得完了！\n${summary}\n下のボタンでデータを取り出して、ビューアの「データ取り込み」で読み込んでください。\n（ビューアの「オンゲキNETを開く」から開いたタブで実行すると、自動で取り込まれます）\n`;
+    const btnRow = document.createElement('div');
+    btnRow.style.cssText = 'display:flex;gap:8px;flex-wrap:wrap;margin-top:8px';
+    const mkBtn = (label, onClick) => {
+      const b = document.createElement('button');
+      b.type = 'button';
+      b.textContent = label;
+      b.style.cssText = 'font:inherit;font-weight:700;padding:8px 14px;border-radius:8px;border:0;background:#ff5ea6;color:#1a0f17;cursor:pointer';
+      b.onclick = (ev) => { ev.stopPropagation(); onClick(b); };
+      btnRow.appendChild(b);
+    };
+    mkBtn('データをコピー', async (b) => {
+      try { await navigator.clipboard.writeText(json); b.textContent = 'コピーしました。ビューアの「クリップボードから取り込む」へ'; }
+      catch (e) { b.textContent = 'コピーできませんでした。ファイルに保存してください'; }
+    });
+    mkBtn('ファイルに保存', () => saveFile());
+    mkBtn('閉じる', () => box.remove());
+    box.appendChild(btnRow);
   } catch (e) {
     console.error(e);
     box.textContent = 'エラー: ' + e.message + '\n（タップで閉じる）';

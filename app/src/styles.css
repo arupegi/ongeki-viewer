@@ -235,3 +235,6 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .og-skill-desc { white-space: pre-line; font-size: 13px; line-height: 1.7; color: var(--color-text-secondary); margin-top: 6px; }
 .og-card-extra { display: flex; flex-direction: column; gap: 4px; font-size: 13px; }
 @media (max-width: 560px) { .og-card-detail { grid-template-columns: 110px minmax(0, 1fr); } }
+
+/* 保存データの状態 */
+.og-storage { display: flex; flex-direction: column; gap: 4px; margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: var(--color-background-muted); font-size: 13px; }

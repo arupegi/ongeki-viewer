@@ -1,5 +1,6 @@
 // 保存データ・取り込み・計算済みデータ
 import R from './rating.js';
+import { idbGet, idbSet, idbDelete } from './db.js';
 
 export const STORE_KEY = 'ongekiViewer.v1';
 const JACKET_KEY = 'ongekiViewer.jackets.v1';
@@ -13,33 +14,59 @@ let S = empty();
 let J = {}; // ジャケット画像 { ファイル名: dataURL }
 let CD = {}; // カードの性能 { カード画像のファイル名: 詳細 }
 let memoryOnly = false;
+let saveError = null;
 let version = 0;
 const listeners = new Set();
+const notify = () => { version++; listeners.forEach((f) => f()); };
 
-export function load() {
-  try { const raw = localStorage.getItem(STORE_KEY); if (raw) S = Object.assign(empty(), JSON.parse(raw)); }
-  catch (e) { memoryOnly = true; }
-  try { const raw = localStorage.getItem(JACKET_KEY); if (raw) J = JSON.parse(raw) || {}; } catch (e) { /* 画像なしでも動く */ }
-  try { const raw = localStorage.getItem(CARD_KEY); if (raw) CD = JSON.parse(raw) || {}; } catch (e) { /* 性能なしでも動く */ }
+// 保存は IndexedDB（キー: state / jackets / cardDetails）。以前の版の localStorage のデータは初回に移す
+const lsGet = (k) => { try { const raw = localStorage.getItem(k); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } };
+export async function load() {
+  try {
+    const [st, jk, cd] = await Promise.all([idbGet('state'), idbGet('jackets'), idbGet('cardDetails')]);
+    if (st) {
+      S = Object.assign(empty(), st); J = jk || {}; CD = cd || {};
+    } else {
+      // 移行: localStorage → IndexedDB
+      const old = lsGet(STORE_KEY);
+      if (old) {
+        S = Object.assign(empty(), old); J = lsGet(JACKET_KEY) || {}; CD = lsGet(CARD_KEY) || {};
+        await Promise.all([idbSet('state', S), idbSet('jackets', J), idbSet('cardDetails', CD)]);
+        try { [STORE_KEY, JACKET_KEY, CARD_KEY].forEach((k) => localStorage.removeItem(k)); } catch (e) { /* 消せなくても問題なし */ }
+      }
+    }
+  } catch (e) {
+    // IndexedDB が使えない環境では localStorage を読むだけ読む
+    console.warn(e);
+    memoryOnly = true;
+    const old = lsGet(STORE_KEY);
+    if (old) { S = Object.assign(empty(), old); J = lsGet(JACKET_KEY) || {}; CD = lsGet(CARD_KEY) || {}; }
+  }
+  notify();
 }
-function saveCardDetails() { try { localStorage.setItem(CARD_KEY, JSON.stringify(CD)); } catch (e) { /* 容量不足なら保存しない */ } }
+function persist(key, value) {
+  idbSet(key, value).then(() => { if (memoryOnly || saveError) { memoryOnly = false; saveError = null; notify(); } })
+    .catch((e) => { console.warn(e); memoryOnly = true; saveError = String(e && e.message || e); notify(); });
+}
+function saveCardDetails() { persist('cardDetails', CD); }
 export const getCardDetails = () => CD;
 // カードの識別子（カード画像のファイル名）。古い取り込みのカードには id が無いので画像URLから作る
 export const cardId = (c) => c.id || (c.imageUrl ? String(c.imageUrl).split('/').pop() : null);
-function saveJackets() { try { localStorage.setItem(JACKET_KEY, JSON.stringify(J)); } catch (e) { /* 容量不足なら保存しない */ } }
+function saveJackets() { persist('jackets', J); }
 export const getJackets = () => J;
 export const jacketName = (s) => (s && s.jacketUrl ? String(s.jacketUrl).split('/').pop() : null);
 export const jacketOf = (s) => { const n = jacketName(s); return n ? J[n] || null : null; };
 function save() {
-  try { localStorage.setItem(STORE_KEY, JSON.stringify(S)); memoryOnly = false; }
-  catch (e) { memoryOnly = true; }
-  version++;
-  listeners.forEach((f) => f());
+  persist('state', S);
+  notify();
 }
 export const getState = () => S;
 export const getVersion = () => version;
 export const isMemoryOnly = () => memoryOnly;
+export const getSaveError = () => saveError;
 export const subscribe = (f) => { listeners.add(f); return () => listeners.delete(f); };
+// バックアップを取った日時を記録する（しばらく取っていなければ知らせるため）
+export function markBackup() { S.lastBackupAt = new Date().toISOString(); save(); }
 
 // ---------- プレイヤーレベル ----------
 // NETの表示は「転生回数」と「その周のレベル」。転生1回 = 100レベルなので、通算レベルは 転生回数×100 + 表示レベル
@@ -182,7 +209,12 @@ export function importAny(input) {
   return `取り込みました（新しいプレイ ${r.newPlays}件・更新 ${r.events}件）`;
 }
 export const backupJson = () => JSON.stringify({ format: 'ongeki-viewer-backup/1', savedAt: new Date().toISOString(), state: S, jackets: J, cardDetails: CD });
-export function clearAll() { S = empty(); J = {}; CD = {}; try { localStorage.removeItem(STORE_KEY); localStorage.removeItem(JACKET_KEY); localStorage.removeItem(CARD_KEY); } catch (e) { /* noop */ } version++; listeners.forEach((f) => f()); }
+export function clearAll() {
+  S = empty(); J = {}; CD = {};
+  Promise.all(['state', 'jackets', 'cardDetails'].map((k) => idbDelete(k))).catch((e) => console.warn(e));
+  try { [STORE_KEY, JACKET_KEY, CARD_KEY].forEach((k) => localStorage.removeItem(k)); } catch (e) { /* noop */ }
+  notify();
+}
 export function setForceCards(v) { S.forceCards = !!v; save(); }
 export function setOverride(uid, v) { if (v == null) delete S.overrides[uid]; else S.overrides[uid] = v; save(); }
 

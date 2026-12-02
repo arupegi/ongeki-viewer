@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Card } from '@astryxdesign/core/Card';
 import { Heading } from '@astryxdesign/core/Heading';
 import { Text } from '@astryxdesign/core/Text';
@@ -9,10 +9,11 @@ import * as store from '../store.js';
 import { BOOKMARKLET, LOADER, SITE_URL } from '../bookmarklet.gen.js';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { fmt, Muted } from '../ui.jsx';
+import { saveBackupFile, isIOS, isStandalone, inArtifact } from '../backup.js';
+import { storageInfo, requestPersist } from '../db.js';
+import { fmtDate } from '../store.js';
 
 const NET_URL = 'https://ongeki-net.com/ongeki-mobile/home/';
-// claude.ai のアーティファクト内（iframe）では、別タブとのやり取りやダウンロードができない
-const inArtifact = window.self !== window.top;
 
 export function DataView({ S, notify, go }) {
   const [paste, setPaste] = useState('');
@@ -21,6 +22,9 @@ export function DataView({ S, notify, go }) {
   const fileRef = useRef(null);
   const bmRef = useRef(null);
   const loaderRef = useRef(null);
+  const [info, setInfo] = useState(null);
+  useEffect(() => { storageInfo().then(setInfo); }, [S]);
+  const ios = isIOS(), standalone = isStandalone();
 
   const run = (text) => {
     try { notify(store.importAny(text)); go('rating'); }
@@ -31,6 +35,15 @@ export function DataView({ S, notify, go }) {
     try { await navigator.clipboard.writeText(text); notify('コピーしました'); }
     catch (e) { if (el) { el.focus(); el.select(); } notify('自動でコピーできませんでした。選択された文字をコピーしてください'); }
   };
+  const fromClipboard = async () => {
+    try {
+      const t = (await navigator.clipboard.readText()).trim();
+      if (!t.startsWith('{')) { notify('クリップボードにデータがありません。ブックマークレットの「データをコピー」を押してから戻ってください'); return; }
+      run(t);
+    } catch (e) { notify('クリップボードを読めませんでした。下の欄に貼り付けてください'); }
+  };
+  const backup = async () => { try { notify(await saveBackupFile()); } catch (e) { notify(e.message); } };
+  const askPersist = async () => { const ok = await requestPersist(); notify(ok ? 'データを消さないよう、ブラウザに認めてもらえました' : 'ブラウザに認めてもらえませんでした（ホーム画面に追加すると認められやすくなります）'); setInfo(await storageInfo()); };
   const openNet = () => {
     const w = window.open(NET_URL, 'ongekiNet');
     if (!w) notify('新しいタブを開けませんでした。ポップアップの許可を確認してください');
@@ -38,6 +51,10 @@ export function DataView({ S, notify, go }) {
 
   return (
     <div className="og-stack">
+      {ios && !standalone && !inArtifact && (
+        <Banner status="warning" collapsible={false} title="iPhone・iPad では、ホーム画面に追加して使ってください"
+          description="Safari は、7日ほど開かなかったサイトの保存データを自動で消します。ホーム画面に追加したアプリは、開いている限り消されにくくなります。共有ボタン（□に↑）→「ホーム画面に追加」で追加できます。Safari とホーム画面のアプリはデータが別々なので、今のデータは下の「バックアップをファイルに保存」で保存し、アプリ側で読み込んでください。" />
+      )}
       <Card padding={5}>
         <Heading level={2}>データを取り込む</Heading>
         <ol className="og-steps">
@@ -48,7 +65,12 @@ export function DataView({ S, notify, go }) {
           </li>
           <li>
             <div className="og-step-title">開いたタブでブックマークレットを実行する</div>
-            <Muted>1分半ほどで終わり、このページに戻ると取り込みが済んでいます。</Muted>
+            <Muted>終わってこのページに戻ると、取り込みが済んでいます。</Muted>
+          </li>
+          <li>
+            <div className="og-step-title">自動で届かなかったとき</div>
+            <Muted>ホーム画面のアプリから開いた場合などは、自動で届かないことがあります。そのときはブックマークレットの画面の「データをコピー」を押してから、ここに戻って下のボタンを押してください。</Muted>
+            <div className="og-row og-pad-top"><Button label="クリップボードから取り込む" onClick={fromClipboard} /></div>
           </li>
         </ol>
         {inArtifact && (
@@ -96,17 +118,19 @@ export function DataView({ S, notify, go }) {
       </Card>
 
       <Card padding={5}>
-        <Heading level={3}>保存データ</Heading>
-        <Muted>データはこのブラウザの中だけに保存されます（取り込み {S.ratings.length}回・プレイ {fmt(S.plays.length)}件・自己ベスト更新 {fmt(S.pb.length)}件・手動の定数 {Object.keys(S.overrides).length}件）。別の端末へ移すときや控えに、バックアップを使ってください。</Muted>
-        <div className="og-row og-pad-top">
-          <Button label="バックアップをコピー" size="sm" onClick={() => copy(store.backupJson(), null)} />
-          {!inArtifact && <Button label="バックアップをダウンロード" size="sm" onClick={() => {
-            const a = document.createElement('a');
-            a.href = URL.createObjectURL(new Blob([store.backupJson()], { type: 'application/json' }));
-            a.download = 'ongeki-viewer-backup.json'; document.body.appendChild(a); a.click(); a.remove();
-          }} />}
-          <Muted>復元は、バックアップのJSONを上で読み込むだけです。</Muted>
+        <Heading level={3}>保存データとバックアップ</Heading>
+        <Muted>データはこの端末のブラウザの中だけに保存されます（取り込み {S.ratings.length}回・プレイ {fmt(S.plays.length)}件・自己ベスト更新 {fmt(S.pb.length)}件・手動の定数 {Object.keys(S.overrides).length}件）。消えてしまったときや、別の端末へ移すときのために、ときどきバックアップを保存してください。</Muted>
+        <div className="og-storage">
+          <div><span className="og-muted">最後のバックアップ</span> {S.lastBackupAt ? fmtDate(Date.parse(S.lastBackupAt)) : 'まだ取っていません'}</div>
+          <div><span className="og-muted">データの保護</span> {info && info.persisted === true ? '有効（ブラウザが自動では消さない）' : info && info.persisted === false ? '未許可（ブラウザが消すことがあります）' : '確認できません'}
+            {info && info.persisted === false && <> <button type="button" className="og-link" onClick={askPersist}>保護を頼む</button></>}</div>
+          {info && info.usage != null && <div><span className="og-muted">使用量</span> {(info.usage / 1048576).toFixed(1)} MB</div>}
         </div>
+        <div className="og-row og-pad-top">
+          <Button label={ios ? 'バックアップをファイルに保存' : 'バックアップを保存'} size="sm" variant="primary" onClick={backup} />
+          <Button label="バックアップをコピー" size="sm" onClick={() => { copy(store.backupJson(), null); store.markBackup(); }} />
+        </div>
+        <Muted>{ios ? '共有シートから「“ファイル”に保存」を選ぶと、iCloud Drive などに残せます。' : ''}復元は、保存したバックアップのファイルを上の「ファイルを選ぶ」で読み込むだけです。</Muted>
         <div className="og-row og-pad-top">
           {!confirmDel ? <Button label="保存データをすべて消す" size="sm" variant="destructive" onClick={() => setConfirmDel(true)} /> : (
             <>

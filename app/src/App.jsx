@@ -1,6 +1,8 @@
 import { useEffect, useMemo, useState, useSyncExternalStore, useCallback } from 'react';
 import { TabList, Tab } from '@astryxdesign/core/TabList';
 import { Banner } from '@astryxdesign/core/Banner';
+import { Button } from '@astryxdesign/core/Button';
+import { saveBackupFile, backupOverdue } from './backup.js';
 import { Text } from '@astryxdesign/core/Text';
 import * as store from './store.js';
 import { f3 } from './ui.jsx';
@@ -99,7 +101,14 @@ export function App() {
           <Banner status="info" title="サンプルデータを表示しています" description="「データ取り込み」から、オンゲキNETのデータを読み込めます。" collapsible={false} />
         )}
         {store.isMemoryOnly() && !data.sample && (
-          <Banner status="warning" title="このブラウザでは保存ができません" description="閉じる前に「データ取り込み」からバックアップを取ってください。" collapsible={false} />
+          <Banner status="error" title="データを保存できませんでした" description={`閉じる前に、バックアップを保存してください。${store.getSaveError() ? `（${store.getSaveError()}）` : ''}`} collapsible={false}
+            endContent={<Button label="バックアップを保存" size="sm" onClick={async () => { try { notify(await saveBackupFile()); } catch (e) { notify(e.message); } }} />} />
+        )}
+        {!store.isMemoryOnly() && !data.sample && backupOverdue(S) && view !== 'data' && (
+          <Banner status="warning" collapsible={false}
+            title={S.lastBackupAt ? 'バックアップを1週間以上取っていません' : 'まだバックアップを取っていません'}
+            description="ブラウザの保存データは、端末やブラウザの都合で消えることがあります（iPhone の Safari では、7日ほど開かないと消えます）。"
+            endContent={<Button label="バックアップを保存" size="sm" variant="primary" onClick={async () => { try { notify(await saveBackupFile()); } catch (e) { notify(e.message); } }} />} />
         )}
         <View {...ctx} />
       </main>
