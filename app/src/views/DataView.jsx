@@ -18,6 +18,9 @@ import { fmtDate } from '../store.js';
 
 const NET_URL = 'https://ongeki-net.com/ongeki-mobile/home/';
 
+// React 19 は href に javascript: の URL を渡すと安全のため書き換える。ドラッグで登録できるよう、描画後に属性を直接入れる
+const setBookmarkletHref = (code) => (el) => { if (el && el.getAttribute('href') !== code) el.setAttribute('href', code); };
+
 export function DataView({ S, notify, go }) {
   const [paste, setPaste] = useState('');
   const [confirmDel, setConfirmDel] = useState(false);
@@ -88,7 +91,7 @@ export function DataView({ S, notify, go }) {
         <Heading level={3}>ブックマークレットを登録する（最初の1回）</Heading>
         <Muted>短い版は、実行のたびに最新の取得プログラムをWeb版から読み込みます。スマホでも登録しやすく、今後プログラムを直しても入れ替えが要りません。</Muted>
         <div className="og-row og-pad-top">
-          <a className="og-bm" href={LOADER} onClick={(e) => { e.preventDefault(); notify('このボタンはブックマークバーへドラッグして使います'); }}>オンゲキデータ取得</a>
+          <a className="og-bm" href="#" ref={setBookmarkletHref(LOADER)} onClick={(e) => { e.preventDefault(); notify('このボタンはブックマークバーへドラッグして使います'); }}>オンゲキデータ取得</a>
           <Button label="短い版のコードをコピー" size="sm" variant="primary" onClick={() => copy(LOADER, loaderRef.current)} />
         </div>
         <textarea ref={loaderRef} className="og-code og-code-short" readOnly value={LOADER} aria-label="短い版のブックマークレット" />
@@ -99,7 +102,7 @@ export function DataView({ S, notify, go }) {
         </div>
         <Collapsible trigger={<Text type="label">完全版（Web版を使わずに動く・{fmt(BOOKMARKLET.length)}文字）</Text>} defaultIsOpen={false}>
           <div className="og-row og-pad-top">
-            <a className="og-bm og-bm-sub" href={BOOKMARKLET} onClick={(e) => { e.preventDefault(); notify('このボタンはブックマークバーへドラッグして使います'); }}>オンゲキデータ取得（完全版）</a>
+            <a className="og-bm og-bm-sub" href="#" ref={setBookmarkletHref(BOOKMARKLET)} onClick={(e) => { e.preventDefault(); notify('このボタンはブックマークバーへドラッグして使います'); }}>オンゲキデータ取得（完全版）</a>
             <Button label="完全版のコードをコピー" size="sm" onClick={() => copy(BOOKMARKLET, bmRef.current)} />
           </div>
           <textarea ref={bmRef} className="og-code" readOnly value={BOOKMARKLET} aria-label="完全版のブックマークレット" />
