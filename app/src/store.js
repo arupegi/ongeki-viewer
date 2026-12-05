@@ -1,6 +1,7 @@
 // 保存データ・取り込み・計算済みデータ
 import R from './rating.js';
 import { idbGet, idbSet, idbDelete } from './db.js';
+import { scheduleSync } from './sync.js';
 
 export const STORE_KEY = 'ongekiViewer.v1';
 const JACKET_KEY = 'ongekiViewer.jackets.v1';
@@ -10,14 +11,16 @@ export const keyOf = (c) => c.diff + ':' + c.title;
 export const playKey = (p) => [p.date, p.diff, p.title, p.techScore, p.battleScore].join('|');
 
 const empty = () => ({ latest: null, ratings: [], pb: [], plays: [], overrides: {} });
+const emptySync = () => ({ passphrase: null, rev: 0, lastSyncAt: null, lastError: null });
 let S = empty();
 let J = {}; // ジャケット画像 { ファイル名: dataURL }
 let CD = {}; // カードの性能 { カード画像のファイル名: 詳細 }
+let SYNC = emptySync(); // クラウド同期の設定（バックアップ・スナップショットには入れない）
 let memoryOnly = false;
 let saveError = null;
 let version = 0;
 const listeners = new Set();
-const notify = () => { version++; listeners.forEach((f) => f()); };
+export const notify = () => { version++; listeners.forEach((f) => f()); };
 
 // 保存は IndexedDB（キー: state / jackets / cardDetails）。以前の版の localStorage のデータは初回に移す
 const lsGet = (k) => { try { const raw = localStorage.getItem(k); return raw ? JSON.parse(raw) : null; } catch (e) { return null; } };
@@ -42,7 +45,27 @@ export async function load() {
     const old = lsGet(STORE_KEY);
     if (old) { S = Object.assign(empty(), old); J = lsGet(JACKET_KEY) || {}; CD = lsGet(CARD_KEY) || {}; }
   }
+  await loadSync();
   notify();
+}
+// 同期設定の読み書き（IndexedDB のキー 'sync' に保存）
+export async function loadSync() {
+  try {
+    const s = await idbGet('sync');
+    SYNC = s ? Object.assign(emptySync(), s) : emptySync();
+  } catch (e) {
+    SYNC = emptySync();
+  }
+  return SYNC;
+}
+export const getSync = () => SYNC;
+export function setSync(patch) {
+  SYNC = patch ? Object.assign({}, SYNC, patch) : emptySync();
+  const p = SYNC.passphrase
+    ? idbSet('sync', SYNC).catch((e) => console.warn(e))
+    : idbDelete('sync').catch((e) => console.warn(e));
+  notify();
+  return p;
 }
 function persist(key, value) {
   idbSet(key, value).then(() => { if (memoryOnly || saveError) { memoryOnly = false; saveError = null; notify(); } })
@@ -203,10 +226,81 @@ export function importAny(input) {
     if (data.jackets) { J = data.jackets; saveJackets(); }
     if (data.cardDetails) { CD = data.cardDetails; saveCardDetails(); }
     save();
+    if (SYNC.passphrase) scheduleSync();
     return '保存データをバックアップから復元しました';
   }
   const r = ingest(data);
+  if (SYNC.passphrase) scheduleSync();
   return `取り込みました（新しいプレイ ${r.newPlays}件・更新 ${r.events}件）`;
+}
+// クラウド同期用のスナップショット読み書き・マージ
+export function exportSnapshot() {
+  return structuredClone({ state: S, jackets: J, cardDetails: CD });
+}
+export function applySnapshot(snap) {
+  if (!snap) return;
+  const copy = structuredClone(snap);
+  S = Object.assign(empty(), copy.state || {});
+  J = copy.jackets || {};
+  CD = copy.cardDetails || {};
+  persist('state', S);
+  persist('jackets', J);
+  persist('cardDetails', CD);
+  notify();
+}
+export function mergeSnapshots(local, remote) {
+  const ls = (local && local.state) || empty();
+  const rs = (remote && remote.state) || empty();
+
+  const latest = !ls.latest ? (rs.latest || null)
+    : !rs.latest ? ls.latest
+    : (Date.parse(rs.latest.fetchedAt) || 0) > (Date.parse(ls.latest.fetchedAt) || 0) ? rs.latest : ls.latest;
+
+  const playMap = new Map();
+  for (const p of (rs.plays || [])) playMap.set(playKey(p), p);
+  for (const p of (ls.plays || [])) {
+    const k = playKey(p);
+    const prev = playMap.get(k);
+    if (!prev || p.detail || !prev.detail) playMap.set(k, p);
+  }
+  const plays = [...playMap.values()].sort((a, b) => parseDate(b.date) - parseDate(a.date));
+
+  const pbKey = (e) => [e.type, e.uid || keyOf(e), e.at, e.to].join('|');
+  const pbMap = new Map();
+  for (const e of (rs.pb || [])) pbMap.set(pbKey(e), e);
+  for (const e of (ls.pb || [])) {
+    const k = pbKey(e);
+    const prev = pbMap.get(k);
+    if (!prev || e.detail || !prev.detail) pbMap.set(k, e);
+  }
+  const pb = [...pbMap.values()];
+
+  const ratingMap = new Map();
+  for (const r of (rs.ratings || [])) ratingMap.set(r.at, r);
+  for (const r of (ls.ratings || [])) ratingMap.set(r.at, r);
+  const ratings = [...ratingMap.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
+
+  const overrides = { ...(rs.overrides || {}), ...(ls.overrides || {}) };
+  const lastBackupAt = !ls.lastBackupAt ? rs.lastBackupAt
+    : !rs.lastBackupAt ? ls.lastBackupAt
+    : (Date.parse(rs.lastBackupAt) || 0) > (Date.parse(ls.lastBackupAt) || 0) ? rs.lastBackupAt : ls.lastBackupAt;
+
+  const state = { latest, ratings, pb, plays, overrides };
+  if (lastBackupAt) state.lastBackupAt = lastBackupAt;
+  if (ls.forceCards !== undefined) state.forceCards = ls.forceCards;
+
+  const jackets = { ...((remote && remote.jackets) || {}), ...((local && local.jackets) || {}) };
+
+  const cardDetails = {};
+  const rcd = (remote && remote.cardDetails) || {};
+  const lcd = (local && local.cardDetails) || {};
+  for (const [id, d] of Object.entries(rcd)) cardDetails[id] = d;
+  for (const [id, d] of Object.entries(lcd)) {
+    const prev = cardDetails[id];
+    if (!prev || (Date.parse(d && d.at) || 0) >= (Date.parse(prev && prev.at) || 0)) cardDetails[id] = d;
+  }
+
+  return structuredClone({ state, jackets, cardDetails });
 }
 export const backupJson = () => JSON.stringify({ format: 'ongeki-viewer-backup/1', savedAt: new Date().toISOString(), state: S, jackets: J, cardDetails: CD });
 export function clearAll() {

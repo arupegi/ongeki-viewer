@@ -35,9 +35,11 @@ export async function saveBackupFile() {
   return 'バックアップをダウンロードしました';
 }
 
-// バックアップをしばらく取っていないか（取り込んだデータがあるときだけ）
+// バックアップをしばらく取っていないか（取り込んだデータがあるときだけ。クラウド同期が7日以内に済んでいれば出さない）
 export function backupOverdue(S, days = 7) {
   if (!S.latest) return false;
+  const sync = store.getSync();
+  if (sync.passphrase && sync.lastSyncAt && Date.now() - Date.parse(sync.lastSyncAt) <= days * 86400000) return false;
   if (!S.lastBackupAt) return true;
   return Date.now() - Date.parse(S.lastBackupAt) > days * 86400000;
 }

@@ -5,7 +5,10 @@ import { Text } from '@astryxdesign/core/Text';
 import { Button } from '@astryxdesign/core/Button';
 import { Banner } from '@astryxdesign/core/Banner';
 import { TextArea } from '@astryxdesign/core/TextArea';
+import { TextInput } from '@astryxdesign/core/TextInput';
 import * as store from '../store.js';
+import { generatePassphrase } from '../cloud.js';
+import { syncNow, startSync, stopSync, deleteCloudData, getSyncStatus } from '../sync.js';
 import { BOOKMARKLET, LOADER, SITE_URL } from '../bookmarklet.gen.js';
 import { Collapsible } from '@astryxdesign/core/Collapsible';
 import { fmt, Muted } from '../ui.jsx';
@@ -117,6 +120,8 @@ export function DataView({ S, notify, go }) {
           onChange={(v) => { setPaste(v); const t = v.trim(); if (t.startsWith('{') && t.endsWith('}')) { run(t); setPaste(''); } }} />
       </Card>
 
+      <CloudSyncCard notify={notify} copy={copy} />
+
       <Card padding={5}>
         <Heading level={3}>保存データとバックアップ</Heading>
         <Muted>データはこの端末のブラウザの中だけに保存されます（取り込み {S.ratings.length}回・プレイ {fmt(S.plays.length)}件・自己ベスト更新 {fmt(S.pb.length)}件・手動の定数 {Object.keys(S.overrides).length}件）。消えてしまったときや、別の端末へ移すときのために、ときどきバックアップを保存してください。</Muted>
@@ -142,5 +147,153 @@ export function DataView({ S, notify, go }) {
         </div>
       </Card>
     </div>
+  );
+}
+
+// クラウド同期カード（アーティファクト内では1行の案内のみ）
+function CloudSyncCard({ notify, copy }) {
+  const [genPass, setGenPass] = useState(null);
+  const [inputPass, setInputPass] = useState('');
+  const [busy, setBusy] = useState(null);
+  const [showPass, setShowPass] = useState(false);
+  const [confirmAct, setConfirmAct] = useState(null);
+
+  if (inArtifact) return <Muted>クラウド同期は Web版で使えます</Muted>;
+
+  const status = getSyncStatus();
+  const passphrase = store.getSync().passphrase;
+
+  const startNew = async () => {
+    if (!genPass || busy) return;
+    setBusy('new');
+    try {
+      await startSync(genPass, { isNew: true });
+      setGenPass(null);
+      notify('クラウド同期を始めました');
+    } catch (e) {
+      notify(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const startExisting = async () => {
+    if (!inputPass.trim() || busy) return;
+    setBusy('join');
+    try {
+      await startSync(inputPass, { isNew: false });
+      setInputPass('');
+      notify('クラウド同期を始めました');
+    } catch (e) {
+      notify(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  const manualSync = async () => {
+    await syncNow();
+    const { lastError } = getSyncStatus();
+    notify(lastError || '同期しました');
+  };
+
+  const doStop = async () => {
+    await stopSync();
+    setConfirmAct(null);
+    setShowPass(false);
+    notify('この端末の同期をやめました');
+  };
+
+  const doDeleteCloud = async () => {
+    if (busy) return;
+    setBusy('delete');
+    try {
+      await deleteCloudData();
+      setConfirmAct(null);
+      setShowPass(false);
+      notify('クラウドのデータを消しました');
+    } catch (e) {
+      notify(e.message);
+    } finally {
+      setBusy(null);
+    }
+  };
+
+  return (
+    <Card padding={5}>
+      <Heading level={3}>クラウド同期</Heading>
+      {!status.enabled ? (
+        <>
+          <Muted>合言葉だけで端末間のデータを同期できます。データはブラウザで暗号化してから送るため、合言葉を忘れると取り戻せません。</Muted>
+          <div className="og-pad-top">
+            {!genPass ? (
+              <Button label="新しく合言葉を作って始める" size="sm" variant="primary" isDisabled={!!busy}
+                onClick={() => setGenPass(generatePassphrase())} />
+            ) : (
+              <div className="og-storage">
+                <div className="og-muted">この合言葉をメモしてください（あとから確認もできます）</div>
+                <div className="og-num og-strong" style={{ fontSize: 20, letterSpacing: '0.06em', userSelect: 'all', paddingBlock: 4 }}>{genPass}</div>
+                <div className="og-row">
+                  <Button label="コピー" size="sm" onClick={() => copy(genPass, null)} />
+                  <Button label="メモしました。始める" size="sm" variant="primary" isLoading={busy === 'new'} onClick={startNew} />
+                  <Button label="やめる" size="sm" variant="ghost" isDisabled={busy === 'new'} onClick={() => setGenPass(null)} />
+                </div>
+              </div>
+            )}
+          </div>
+          <div className="og-row og-pad-top" style={{ alignItems: 'flex-end' }}>
+            <TextInput label="別の端末で使っている合言葉を入力" placeholder="例: abcd-efgh-jkmn-2345" size="sm" width={260}
+              value={inputPass} onChange={setInputPass} onEnter={startExisting} />
+            <Button label="この合言葉で始める" size="sm" isLoading={busy === 'join'} isDisabled={!inputPass.trim() || busy === 'new'} onClick={startExisting} />
+          </div>
+        </>
+      ) : (
+        <>
+          <Muted>取り込み時とアプリ起動時に自動で同期します。</Muted>
+          <div className="og-storage">
+            <div><span className="og-muted">最後の同期</span> {status.lastSyncAt ? fmtDate(Date.parse(status.lastSyncAt)) : 'まだ同期していません'}</div>
+          </div>
+          {status.lastError && (
+            <div className="og-pad-top">
+              <Banner status="warning" collapsible={false} title="前回の同期でエラーが起きました" description={status.lastError} />
+            </div>
+          )}
+          <div className="og-row og-pad-top">
+            <Button label="今すぐ同期" size="sm" variant="primary" isLoading={status.running} isDisabled={!!busy} onClick={manualSync} />
+            <Button label={showPass ? '合言葉を隠す' : '合言葉を表示'} size="sm" onClick={() => setShowPass((v) => !v)} />
+          </div>
+          {showPass && (
+            <div className="og-storage">
+              <div className="og-row og-space">
+                <span className="og-num og-strong" style={{ fontSize: 18, letterSpacing: '0.06em', userSelect: 'all' }}>{passphrase}</span>
+                <Button label="コピー" size="sm" onClick={() => copy(passphrase, null)} />
+              </div>
+            </div>
+          )}
+          <div className="og-row og-pad-top">
+            {confirmAct === null && (
+              <>
+                <Button label="この端末で同期をやめる" size="sm" onClick={() => setConfirmAct('stop')} />
+                <Button label="クラウドのデータを消す" size="sm" variant="destructive" onClick={() => setConfirmAct('delete')} />
+              </>
+            )}
+            {confirmAct === 'stop' && (
+              <>
+                <Text>この端末から合言葉を消します（クラウドのデータは残ります）。</Text>
+                <Button label="消す" size="sm" variant="destructive" onClick={doStop} />
+                <Button label="やめる" size="sm" variant="ghost" onClick={() => setConfirmAct(null)} />
+              </>
+            )}
+            {confirmAct === 'delete' && (
+              <>
+                <Text>クラウドのデータを完全に消し、この端末の同期もやめます。元に戻せません。</Text>
+                <Button label="消す" size="sm" variant="destructive" isLoading={busy === 'delete'} onClick={doDeleteCloud} />
+                <Button label="やめる" size="sm" variant="ghost" isDisabled={busy === 'delete'} onClick={() => setConfirmAct(null)} />
+              </>
+            )}
+          </div>
+        </>
+      )}
+    </Card>
   );
 }

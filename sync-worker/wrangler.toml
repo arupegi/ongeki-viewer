@@ -1,0 +1,7 @@
+name = "ongeki-viewer-sync"
+main = "src/index.js"
+compatibility_date = "2026-11-01"
+
+[[kv_namespaces]]
+binding = "DATA"
+id = "128edac76fb9493d911610ecc85222cf"

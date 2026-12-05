@@ -5,8 +5,10 @@ import './styles.css';
 import { createRoot } from 'react-dom/client';
 import { Theme } from '@astryxdesign/core/theme';
 import { neutralTheme } from '@astryxdesign/theme-neutral/built';
-import { load } from './store.js';
+import { load, getSync } from './store.js';
 import { requestPersist } from './db.js';
+import { syncNow } from './sync.js';
+import { inArtifact } from './backup.js';
 import { App } from './App.jsx';
 
 // 保存データを読み終えてから表示する（読み込み前に取り込みが届いて上書きされないように）
@@ -16,6 +18,8 @@ load().finally(() => {
       <App />
     </Theme>,
   );
+  // クラウド同期が有効なら起動時に同期する
+  if (!inArtifact && getSync().passphrase) syncNow();
 });
 // データを消さないよう、ブラウザに永続化を頼む（起動のたびに頼む。iOS では一度認められても戻ることがあるため）
 requestPersist();
