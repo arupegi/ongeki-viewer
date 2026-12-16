@@ -47,6 +47,7 @@ export function App() {
           allPlays: st.plays.slice(0, 200).map(store.playKey),
           hasScores: !!(st.latest && st.latest.scores && st.latest.scores.length),
           jackets: Object.keys(store.getJackets()),
+          playedJackets: [...new Set(((st.latest && st.latest.scores) || []).filter((s) => s.played && s.jacketUrl).map((s) => store.jacketName(s)).filter(Boolean))],
           cardsFetchedAt: st.latest ? st.latest.cardsFetchedAt || st.latest.fetchedAt : null,
           forceCards: !!st.forceCards,
           // 性能が未取得のカードが残っているか（残っていれば、ブックマークレットはカード一覧を読んで未取得分をすべて読む）

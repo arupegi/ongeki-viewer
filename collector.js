@@ -13,7 +13,7 @@
   const CONCURRENCY = 2; // pool() の同時処理数（実際のアクセス間隔は INTERVAL で抑える）
   const GAP = 0;
   const INTERVAL = 350; // ページを読み始める間隔(ms)。以前の安定していた版（350ms待ってから1本ずつ）と同程度
-  const IMAGE_INTERVAL = 250; // ジャケット画像を読み始める間隔(ms)
+  const IMAGE_INTERVAL = 120; // ジャケット画像を読み始める間隔(ms)
   const CARD_REFRESH_DAYS = 7; // カード一覧を読み直す間隔
   const DIFFS = [
     { id: 0, key: 'bas', name: 'BASIC' },
@@ -34,12 +34,14 @@
   // ---------- 進捗表示 ----------
   const box = document.createElement('div');
   box.style.cssText = 'position:fixed;inset:auto 8px 8px 8px;z-index:99999;background:#1b1530;color:#fff;font:14px/1.5 sans-serif;padding:12px 14px;border-radius:10px;box-shadow:0 4px 20px rgba(0,0,0,.4);white-space:pre-wrap';
+  const textBox = document.createElement('div');
+  box.appendChild(textBox);
   document.body.appendChild(box);
   // 並行して進む処理ごとに1行ずつ表示する
   const status = new Map();
   const log = (m, key = 'main') => {
     status.set(key, m);
-    box.textContent = 'オンゲキデータ取得中…\n' + [...status.values()].join('\n');
+    textBox.textContent = 'オンゲキデータ取得中…\n' + [...status.values()].join('\n');
   };
   // ビューアと同じ形式のプレイの識別子
   const playKey = (p) => [p.date, p.diff, p.title, p.techScore, p.battleScore].join('|');
@@ -425,27 +427,68 @@
     for (const s of scores) {
       s.isNew = netNewKeys.has(s.diff + ':' + norm(s.title)) || !s.dateAdded || s.dateAdded >= threshold;
     }
-    // レート対象曲・次点候補のジャケット（スコアを読まなかった難易度の曲も含めるため、曲名から otoge-db で引く）
+    // 優先度付きのジャケットURL一覧（1: レート対象曲・次点候補 → 2: プレイ済み曲（高定数順） → 3: 全曲の残り（高定数順））
     const rtJacketUrls = new Set();
     Object.values(ratingTarget).flat().forEach((e) => {
       (byTitle.get(norm(e.title)) || []).filter((m) => (e.diff === 'LUNATIC') === (m.lunatic === '1') && m['lev_' + DK[e.diff]] === e.level)
         .forEach((m) => { if (m.image_url) rtJacketUrls.add(`${BASE}/img/music/${m.image_url}`); });
     });
-    return { ok: true, source: DB_URL, matched, total: scores.length, currentVersion: curVersion, newThreshold: threshold, rtJacketUrls: [...rtJacketUrls] };
+    const playedJacketUrls = [];
+    scores.filter((s) => s.played && s.jacketUrl)
+      .sort((a, b) => (b.const || 0) - (a.const || 0))
+      .forEach((s) => { playedJacketUrls.push(s.jacketUrl); });
+    const maxConstOf = (m) => {
+      let mx = 0;
+      for (const k of ['bas', 'adv', 'exc', 'mas', 'lnt']) {
+        const ci = parseFloat(m['lev_' + k + '_i']);
+        const b = parseFloat(m['lev_' + k]);
+        const v = !isNaN(ci) ? ci : (!isNaN(b) ? b + (String(m['lev_' + k]).includes('+') ? 0.7 : 0) : 0);
+        if (v > mx) mx = v;
+      }
+      return mx;
+    };
+    const catalogJacketUrls = db
+      .filter((m) => m.image_url)
+      .map((m) => ({ url: `${BASE}/img/music/${m.image_url}`, c: maxConstOf(m) }))
+      .sort((a, b) => b.c - a.c)
+      .map((x) => x.url);
+    return {
+      ok: true, source: DB_URL, matched, total: scores.length, currentVersion: curVersion, newThreshold: threshold,
+      rtJacketUrls: [...rtJacketUrls], playedJacketUrls, catalogJacketUrls,
+    };
   }
 
-  // ---------- ジャケット画像（画像ジェネレータ用） ----------
-  // レート対象曲と次点候補のジャケットを、120px の JPEG に縮めて持っていく（ビューアのページからは直接読めないため）
+  // ---------- ジャケット画像（レート枠画像・マイ定数表用） ----------
+  // 120px の JPEG に縮めて持っていく（ビューアのページからは直接読めないため）
   // knownJackets: ビューアが既に持っているファイル名。これらは読み直さない
+  let jacketStopped = false;
   async function fetchJackets(urlList, knownJackets) {
     const urls = new Set(urlList);
     const names = [...urls].map((u) => u.split('/').pop());
     const todo = [...urls].filter((u) => !knownJackets.has(u.split('/').pop()));
     const out = {};
     let done = 0;
-    if (todo.length) log(`ジャケット取得: 0/${todo.length}`, 'jacket');
-    await pool(todo, 2, async (url) => {
+    let skipBtn = null;
+    if (todo.length) {
+      log(`ジャケット取得: 0/${todo.length}（取得済み ${urls.size - todo.length}枚は省略）`, 'jacket');
+      if (todo.length >= 30) {
+        skipBtn = document.createElement('button');
+        skipBtn.type = 'button';
+        skipBtn.textContent = '残りのジャケット取得をスキップして送信';
+        skipBtn.style.cssText = 'display:block;margin-top:8px;font:inherit;font-size:12px;font-weight:700;padding:6px 12px;border-radius:8px;border:0;background:#3a3258;color:#fff;cursor:pointer';
+        skipBtn.onclick = (ev) => {
+          ev.stopPropagation();
+          jacketStopped = true;
+          skipBtn.disabled = true;
+          skipBtn.textContent = 'ジャケット取得を中断しています…';
+        };
+        box.appendChild(skipBtn);
+      }
+    }
+    await pool(todo, 3, async (url) => {
+      if (jacketStopped) return;
       await imageSlot();
+      if (jacketStopped) return;
       try {
         const img = new Image();
         img.src = url;
@@ -453,10 +496,13 @@
         const c = document.createElement('canvas');
         c.width = c.height = 120;
         c.getContext('2d').drawImage(img, 0, 0, 120, 120);
-        out[url.split('/').pop()] = c.toDataURL('image/jpeg', 0.82);
+        out[url.split('/').pop()] = c.toDataURL('image/jpeg', 0.78);
       } catch (e) { console.warn('jacket', url, e); }
-      log(`ジャケット取得: ${++done}/${todo.length}`, 'jacket');
+      done++;
+      if (!jacketStopped) log(`ジャケット取得: ${done}/${todo.length}（取得済み ${urls.size - todo.length}枚は省略）`, 'jacket');
     });
+    if (skipBtn) skipBtn.remove();
+    if (jacketStopped) log(`ジャケット取得: ${done}/${todo.length}枚で中断（取得できた分は取り込みます）`, 'jacket');
     return { jackets: out, jacketNames: names };
   }
 
@@ -483,7 +529,7 @@
     const e = await wait;
     if (!e || !VIEWER_ORIGINS.includes(e.origin)) return null;
     const k = e.data.known || {};
-    return { win: op, knownPlays: new Set(k.plays || []), knownJackets: new Set(k.jackets || []), allPlays: new Set(k.allPlays || []), hasScores: !!k.hasScores, cardsFetchedAt: k.cardsFetchedAt || null, forceCards: !!k.forceCards, cardDetails: k.cardDetails || {}, cardDetailsMissing: k.cardDetailsMissing == null ? true : !!k.cardDetailsMissing };
+    return { win: op, knownPlays: new Set(k.plays || []), knownJackets: new Set(k.jackets || []), playedJackets: k.playedJackets || [], allPlays: new Set(k.allPlays || []), hasScores: !!k.hasScores, cardsFetchedAt: k.cardsFetchedAt || null, forceCards: !!k.forceCards, cardDetails: k.cardDetails || {}, cardDetailsMissing: k.cardDetailsMissing == null ? true : !!k.cardDetailsMissing };
   }
   async function sendToViewer(viewer, data) {
     const wait = waitMessage(viewer, 'ongeki-viewer-received', 15000);
@@ -515,7 +561,11 @@
     const playerP = fetchPlayer();
     // ジャケット: 譜面定数の照合が済みしだい、カードの性能を読むのと並行して取る（画像は別の間隔で読む）
     const constP = Promise.all([scoresP, ratingTargetP]).then(([sc, rt]) => attachConstants(sc, rt, dbP));
-    const jacketsP = Promise.all([constP, viewerP]).then(([ci, v]) => fetchJackets(ci.rtJacketUrls || [], v ? v.knownJackets : new Set()));
+    const jacketsP = Promise.all([constP, viewerP]).then(([ci, v]) => {
+      const knownPlayedUrls = (v && v.playedJackets ? v.playedJackets : []).map((n) => `${BASE}/img/music/${n}`);
+      const allUrls = [...(ci.rtJacketUrls || []), ...(ci.playedJacketUrls || []), ...knownPlayedUrls, ...(ci.catalogJacketUrls || [])];
+      return fetchJackets(allUrls, v ? v.knownJackets : new Set());
+    });
     // カード一覧はめったに変わらないので、ビューアが CARD_REFRESH_DAYS 日以内に取得済みなら読まない
     const cardsP = viewerP.then((v) => {
       const age = v && v.cardsFetchedAt ? (Date.now() - Date.parse(v.cardsFetchedAt)) / 86400000 : Infinity;
@@ -532,6 +582,8 @@
       playerP, ratingTargetP, scoresP, scoreDiffsP, playlogP, detailsP, constP, jacketsP, cardsP, viewerP,
     ]);
     delete constInfo.rtJacketUrls;
+    delete constInfo.playedJacketUrls;
+    delete constInfo.catalogJacketUrls;
     const data = {
       format: 'ongeki-viewer/1', fetchedAt: new Date().toISOString(), player, ratingTarget,
       scores, scoreDiffs, // scoreDiffs: 読んだ難易度（null は全難易度）。読まなかった難易度はビューアが前回の値を引き継ぐ

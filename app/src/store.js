@@ -199,12 +199,9 @@ export function ingest(input) {
   S.ratings = S.ratings.filter((r) => r.at !== at)
     .concat([{ at, official: data.player.rating, max: data.player.ratingMax, computed: comp.total, part: comp.part }])
     .sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
-  // ジャケット: 今回の分を足し、レート対象曲・次点候補で使うものだけ残す
-  if (data.jackets) {
-    const all = { ...J, ...data.jackets };
-    // jacketNames は今回必要なジャケットの全リスト（取得済みで送られなかった分も含む）
-    const keep = new Set(data.jacketNames || Object.keys(data.jackets));
-    J = Object.fromEntries(Object.entries(all).filter(([k]) => keep.has(k)));
+  // ジャケット: 今回の分を足して保持する（レート枠画像・マイ定数表で使う）
+  if (data.jackets && Object.keys(data.jackets).length) {
+    J = { ...J, ...data.jackets };
     saveJackets();
   }
   const { jackets, jacketNames, cardDetails, ...rest } = data; // eslint-disable-line no-unused-vars

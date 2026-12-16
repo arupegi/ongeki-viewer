@@ -59,6 +59,12 @@ export function ConstTableView({ data, openChart, notify }) {
 
   const result = useMemo(() => buildConstGroups(allCharts, settings), [allCharts, settings]);
   const pct = result.totalCount ? ((result.markedCount / result.totalCount) * 100).toFixed(1) : '0.0';
+  const missingJackets = useMemo(() => {
+    if (settings.copyrightMode || data.sample) return 0;
+    let n = 0;
+    for (const g of result.groups) for (const it of g.items) if (!store.jacketOf(it.chart)) n++;
+    return n;
+  }, [result, settings.copyrightMode, data]);
 
   const toggleIn = (key, value) => {
     patch((prev) => {
@@ -340,6 +346,10 @@ export function ConstTableView({ data, openChart, notify }) {
 
       {settings.includeCatalog && catState === 'loading' && (
         <Banner status="info" collapsible={false} title="全曲カタログを読み込んでいます…" description="otoge-db.net から全譜面の定数データを取得しています。" />
+      )}
+      {missingJackets > 0 && (
+        <Banner status="info" collapsible={false} title={`ジャケット未取得の譜面が ${fmt(missingJackets)} 件あります`}
+          description="「データ取り込み」からブックマークレットを再実行すると、マイ定数表のジャケット画像も順次取得されます（取得済みのものは次回以降スキップされます）。" />
       )}
 
       {/* 達成サマリー */}
