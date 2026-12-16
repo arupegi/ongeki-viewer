@@ -14,10 +14,11 @@ import { PbView } from './views/PbView.jsx';
 import { CardsView } from './views/CardsView.jsx';
 import { DataView } from './views/DataView.jsx';
 import { ImageView } from './views/ImageView.jsx';
+import { ConstTableView } from './views/ConstTableView.jsx';
 import { ChartDialog, PlayDialog } from './views/Dialogs.jsx';
 
 const TABS = [
-  ['rating', 'レート枠'], ['profile', 'プレイヤー'], ['scores', '全スコア'], ['plays', 'プレイ履歴'],
+  ['rating', 'レート枠'], ['profile', 'プレイヤー'], ['scores', '全スコア'], ['const', 'マイ定数表'], ['plays', 'プレイ履歴'],
   ['pb', '自己ベスト'], ['image', '画像'], ['cards', 'カード'], ['data', 'データ取り込み'],
 ];
 const NET_ORIGIN = 'https://ongeki-net.com';
@@ -74,7 +75,7 @@ export function App() {
 
   const ctx = { data, S, notify, openChart: setChartUid, openPlay: setPlayKey, go: setHash };
   const p = data.player || {};
-  const View = { rating: RatingView, profile: ProfileView, scores: ScoresView, plays: PlaysView, pb: PbView, cards: CardsView, image: ImageView, data: DataView }[view] || RatingView;
+  const View = { rating: RatingView, profile: ProfileView, scores: ScoresView, const: ConstTableView, plays: PlaysView, pb: PbView, cards: CardsView, image: ImageView, data: DataView }[view] || RatingView;
 
   return (
     <div className="og-app">
