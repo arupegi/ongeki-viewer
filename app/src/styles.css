@@ -147,7 +147,8 @@ body::before { content: ""; position: fixed; inset: 0 0 auto; height: env(safe-a
 .og-rates b { color: var(--color-text-primary); font-family: var(--og-num); }
 
 /* ダイアログ */
-.og-dialog-body { display: flex; flex-direction: column; gap: 18px; padding: 16px 20px 20px; }
+dialog > div > :not(.og-dialog-body) { flex-shrink: 0; }
+.og-dialog-body { display: flex; flex-direction: column; gap: 18px; padding: 16px 20px 20px; flex: 1 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .og-dialog-body section { display: flex; flex-direction: column; gap: 6px; }
 .og-dstats { display: grid; grid-template-columns: repeat(auto-fit, minmax(120px, 1fr)); gap: 8px; }
 .og-dstat { background: var(--color-background-muted); border-radius: 8px; padding: 8px 12px; }

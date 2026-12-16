@@ -113,7 +113,7 @@ export function CardsView({ data, S }) {
 function CardDialog({ c, onClose }) {
   const d = c.d;
   return (
-    <Dialog isOpen onOpenChange={(o) => !o && onClose()} width={560}>
+    <Dialog isOpen onOpenChange={(o) => !o && onClose()} width={560} maxHeight="88dvh">
       <DialogHeader title={c.name.replace(/^【.+?】/, '')} subtitle={`${c.rarity}${c.attribute ? ' ・ ' + c.attribute.toUpperCase() : ''}`} onOpenChange={(o) => !o && onClose()} />
       <div className="og-dialog-body">
         <div className="og-card-detail">

@@ -35,7 +35,7 @@ export function ChartDialog({ uid, data, S, onClose, openPlay, notify }) {
     store.setOverride(uid, v); notify('譜面定数を保存しました'); onClose();
   };
   return (
-    <Dialog isOpen onOpenChange={(o) => !o && onClose()} width={680}>
+    <Dialog isOpen onOpenChange={(o) => !o && onClose()} width={680} maxHeight="88dvh">
       <DialogHeader title={s.title} subtitle={<span className="og-row og-gap-sm"><Diff d={s.diff} /> Lv {s.level}{s.version ? ` ・ ${s.version}` : ''}{s.genre ? ` ・ ${s.genre}` : ''}</span>} onOpenChange={(o) => !o && onClose()} />
       <div className="og-dialog-body">
         <div className="og-dstats">
@@ -101,7 +101,7 @@ export function PlayDialog({ pk, data, S, onClose, openChart }) {
   const ch = store.chartForPlay(data.scores, p);
   const isPb = S.pb.some((e) => e.playKey === pk);
   return (
-    <Dialog isOpen onOpenChange={(o) => !o && onClose()} width={620}>
+    <Dialog isOpen onOpenChange={(o) => !o && onClose()} width={620} maxHeight="88dvh">
       <DialogHeader title={p.title} subtitle={<span className="og-row og-gap-sm"><Diff d={p.diff} /><span className="og-num">{p.date}</span>{isPb && <span className="og-pb">自己ベスト更新</span>}</span>} onOpenChange={(o) => !o && onClose()} />
       <div className="og-dialog-body">
         <div className="og-dstats">
