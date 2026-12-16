@@ -117,8 +117,9 @@ export function defaultSettings() {
     lvHigh: '15.9',
     // 全曲カタログ（未プレイ含む）
     includeCatalog: false,
-    // 画像出力用テーマ
+    // 画像出力用テーマ・列数
     imageTheme: 'classic', // 'classic' | 'dark' | 'light'
+    imageCols: '8', // '8' | '10' | '12'
   };
 }
 

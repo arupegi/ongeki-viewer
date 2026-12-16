@@ -17,6 +17,7 @@ import {
   lampFlags, fetchCatalog, mergeWithCatalog,
 } from '../constTable.js';
 import { drawConstTableImage } from '../constImage.js';
+import { canvasToTwitterBlob, formatBytes } from '../twitterImage.js';
 
 const canDownload = window.self === window.top;
 const DIFF_ORDER = ['LUNATIC', 'MASTER', 'EXPERT', 'ADVANCED', 'BASIC'];
@@ -99,23 +100,23 @@ export function ConstTableView({ data, openChart, notify }) {
     setImgBusy(true);
     try {
       const cv = await drawConstTableImage(data, result, settings, { getJacket: (c) => store.jacketOf(c) });
-      const blob = await new Promise((resolve) => cv.toBlob(resolve, 'image/png'));
-      if (!blob) throw new Error('画像を生成できませんでした');
+      const res = await canvasToTwitterBlob(cv);
+      const info = `${res.width}×${res.height}px / ${formatBytes(res.size)}`;
       if (mode === 'copy') {
-        await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
-        notify('マイ定数表の画像をコピーしました');
+        await navigator.clipboard.write([new ClipboardItem({ [res.blob.type || 'image/png']: res.blob })]);
+        notify(`マイ定数表の画像をコピーしました（${info}）`);
       } else {
-        const url = URL.createObjectURL(blob);
+        const url = URL.createObjectURL(res.blob);
         const a = document.createElement('a');
         const d = new Date(data.fetchedAt || Date.now());
         const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
         a.href = url;
-        a.download = `ongeki-myconst-${ymd}.png`;
+        a.download = `ongeki-myconst-${ymd}.${res.ext}`;
         document.body.appendChild(a);
         a.click();
         a.remove();
         setTimeout(() => URL.revokeObjectURL(url), 5000);
-        notify('マイ定数表の画像を保存しました');
+        notify(`マイ定数表を保存しました（${info}・${res.ext.toUpperCase()}）`);
       }
     } catch (e) {
       notify(mode === 'copy'
@@ -152,6 +153,11 @@ export function ConstTableView({ data, openChart, notify }) {
               <SegmentedControlItem value="classic" label="クラシック" />
               <SegmentedControlItem value="dark" label="ダーク" />
               <SegmentedControlItem value="light" label="ライト" />
+            </SegmentedControl>
+            <SegmentedControl value={String(settings.imageCols || '8')} onChange={(v) => patch({ imageCols: v })} label="画像列数" size="sm">
+              <SegmentedControlItem value="8" label="8列" />
+              <SegmentedControlItem value="10" label="10列" />
+              <SegmentedControlItem value="12" label="12列" />
             </SegmentedControl>
             {canDownload && (
               <Button label={imgBusy ? '生成中…' : 'PNGで保存'} variant="primary" size="sm" onClick={() => exportImage('download')} isDisabled={imgBusy || !result.totalCount} />

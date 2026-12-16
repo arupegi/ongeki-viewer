@@ -2,6 +2,7 @@
 import { fmtDate } from './store.js';
 import { ensureFonts } from './frameImage.js';
 import { lampFlags } from './constTable.js';
+import { calcExportScale } from './twitterImage.js';
 
 const THEMES = {
   classic: {
@@ -69,7 +70,7 @@ function wrapLines(ctx, text, maxW, maxLines) {
 export async function drawConstTableImage(data, result, settings, opts = {}) {
   await ensureFonts();
   const T = THEMES[settings.imageTheme] || THEMES.classic;
-  const COLS = 8;
+  const COLS = Number(settings.imageCols) || 8;
   const TILE = 108;
   const GAP = 4;
   const PAD = 20;
@@ -100,12 +101,14 @@ export async function drawConstTableImage(data, result, settings, opts = {}) {
     }));
   }
 
+  const scale = calcExportScale(W, H, 2);
   const cv = document.createElement('canvas');
-  const scale = H > 6000 ? 1 : 2;
-  cv.width = W * scale;
-  cv.height = H * scale;
+  cv.width = Math.round(W * scale);
+  cv.height = Math.round(H * scale);
   const ctx = cv.getContext('2d');
   ctx.scale(scale, scale);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
 
   // 背景
   ctx.fillStyle = T.bg;

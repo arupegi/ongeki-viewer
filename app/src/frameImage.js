@@ -1,5 +1,6 @@
 // レート枠を1枚の画像に描く（Canvas）
 import { fmtDate, totalLevel } from './store.js';
+import { calcExportScale } from './twitterImage.js';
 
 const THEMES = {
   dark: {
@@ -92,9 +93,14 @@ export async function drawFrameImage(data, opts) {
   const jackets = new Map();
   await Promise.all(sections.flatMap((s) => s.list).map(async (c) => { if (!jackets.has(c.uid)) jackets.set(c.uid, await loadImg(opts.getJacket(c))); }));
 
+  const scale = calcExportScale(W, H, 2);
   const cv = document.createElement('canvas');
-  cv.width = W; cv.height = H;
+  cv.width = Math.round(W * scale);
+  cv.height = Math.round(H * scale);
   const ctx = cv.getContext('2d');
+  ctx.scale(scale, scale);
+  ctx.imageSmoothingEnabled = true;
+  ctx.imageSmoothingQuality = 'high';
   ctx.fillStyle = T.bg; ctx.fillRect(0, 0, W, H);
 
   // ---- ヘッダー ----

@@ -6,6 +6,7 @@ import { SegmentedControl, SegmentedControlItem } from '@astryxdesign/core/Segme
 import { Banner } from '@astryxdesign/core/Banner';
 import * as store from '../store.js';
 import { drawFrameImage, FRAME_SETS } from '../frameImage.js';
+import { canvasToTwitterBlob, formatBytes } from '../twitterImage.js';
 import { Muted } from '../ui.jsx';
 
 const canDownload = window.self === window.top; // アーティファクト内（iframe）ではダウンロードできない
@@ -15,6 +16,7 @@ export function ImageView({ data, notify }) {
   const [theme, setTheme] = useState('dark');
   const [cols, setCols] = useState('5');
   const [url, setUrl] = useState(null);
+  const [meta, setMeta] = useState(null);
   const [busy, setBusy] = useState(false);
   const canvasRef = useRef(null);
   const jackets = store.getJackets();
@@ -25,9 +27,15 @@ export function ImageView({ data, notify }) {
     setBusy(true);
     drawFrameImage(data, { set, theme, columns: Number(cols), getJacket: (c) => store.jacketOf(c) })
       .then((cv) => {
-        if (!alive) return;
+        if (!alive) return null;
         canvasRef.current = cv;
-        cv.toBlob((b) => { if (!alive || !b) return; setUrl((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(b); }); setBusy(false); }, 'image/png');
+        return canvasToTwitterBlob(cv);
+      })
+      .then((res) => {
+        if (!alive || !res) return;
+        setUrl((old) => { if (old) URL.revokeObjectURL(old); return URL.createObjectURL(res.blob); });
+        setMeta({ width: res.width, height: res.height, size: res.size, ext: res.ext });
+        setBusy(false);
       })
       .catch((e) => { setBusy(false); notify('画像を作れませんでした: ' + e.message); });
     return () => { alive = false; };
@@ -38,13 +46,14 @@ export function ImageView({ data, notify }) {
     const a = document.createElement('a');
     const d = new Date(data.fetchedAt || Date.now());
     const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
-    a.href = url; a.download = `ongeki-${set}-${ymd}.png`;
+    const ext = (meta && meta.ext) || 'png';
+    a.href = url; a.download = `ongeki-${set}-${ymd}.${ext}`;
     document.body.appendChild(a); a.click(); a.remove();
   };
   const copy = async () => {
     try {
       const blob = await (await fetch(url)).blob();
-      await navigator.clipboard.write([new ClipboardItem({ 'image/png': blob })]);
+      await navigator.clipboard.write([new ClipboardItem({ [blob.type || 'image/png']: blob })]);
       notify('画像をコピーしました');
     } catch (e) { notify('このブラウザでは画像をコピーできませんでした。保存してから使ってください'); }
   };
@@ -72,7 +81,10 @@ export function ImageView({ data, notify }) {
             <SegmentedControlItem value="5" label="5列" />
           </SegmentedControl>
         </div>
-        <Muted>{canDownload ? '「PNGで保存」でダウンロードできます。' : 'このページでは保存ボタンが使えません。画像を右クリック（スマホは長押し）して保存してください。'}3列はスマホで見る・共有するのに向いています。</Muted>
+        <Muted>
+          {canDownload ? '「PNGで保存」で X (Twitter) 投稿時に劣化しにくい形式（4096px・5MB以内／PNG維持）で保存できます。' : 'このページでは保存ボタンが使えません。画像を右クリック（スマホは長押し）して保存してください。'}
+          {meta && ` 現在: ${meta.width}×${meta.height}px（${formatBytes(meta.size)}・${meta.ext.toUpperCase()}）`}
+        </Muted>
       </Card>
       {!hasJackets && !data.sample && (
         <Banner status="info" collapsible={false} title="ジャケット画像がまだありません"
