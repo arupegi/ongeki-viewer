@@ -10,7 +10,7 @@ export const DIFFS = ['BASIC', 'ADVANCED', 'EXPERT', 'MASTER', 'LUNATIC'];
 export const keyOf = (c) => c.diff + ':' + c.title;
 export const playKey = (p) => [p.date, p.diff, p.title, p.techScore, p.battleScore].join('|');
 
-const empty = () => ({ latest: null, ratings: [], pb: [], plays: [], overrides: {} });
+const empty = () => ({ latest: null, ratings: [], pb: [], plays: [], overrides: {}, scoreHistory: {} });
 const emptySync = () => ({ passphrase: null, rev: 0, lastSyncAt: null, lastError: null });
 let S = empty();
 let J = {}; // ジャケット画像 { ファイル名: dataURL }
@@ -108,6 +108,60 @@ export const fmtDate = (s) => {
   const d = new Date(t); const p = (x) => String(x).padStart(2, '0');
   return `${d.getFullYear()}/${p(d.getMonth() + 1)}/${p(d.getDate())} ${p(d.getHours())}:${p(d.getMinutes())}`;
 };
+export const dayKey = (s) => {
+  const t = typeof s === 'number' ? s : parseDate(s);
+  if (!t) return null;
+  const d = new Date(t); const p = (x) => String(x).padStart(2, '0');
+  return `${d.getFullYear()}-${p(d.getMonth() + 1)}-${p(d.getDate())}`;
+};
+function upsertDaily(hist, uid, day, score) {
+  if (!uid || !day || score == null) return;
+  const list = hist[uid] || (hist[uid] = []);
+  const ex = list.find((e) => e.d === day);
+  if (ex) { if (score > ex.s) ex.s = score; }
+  else { list.push({ d: day, s: score }); list.sort((a, b) => (a.d < b.d ? -1 : a.d > b.d ? 1 : 0)); }
+}
+// 譜面の日別自己ベスト推移（保存済み scoreHistory + 過去のプレイ履歴・更新履歴・現在の自己ベストを統合）
+export function scoreHistoryOf(state, data, uid) {
+  const s = (data && data.scores || []).find((x) => x.uid === uid);
+  const byDay = new Map();
+  const put = (day, score) => {
+    if (!day || score == null) return;
+    const prev = byDay.get(day);
+    if (prev == null || score > prev) byDay.set(day, score);
+  };
+  const saved = (state && state.scoreHistory && state.scoreHistory[uid]) || [];
+  for (const e of saved) put(e.d, e.s);
+  if (s && state) {
+    for (const p of (state.plays || [])) {
+      if (p.techScore == null || keyOf(p) !== keyOf(s)) continue;
+      if (uid.includes('#') && (chartForPlay(data.scores, p) || {}).uid !== uid) continue;
+      put(dayKey(p.date), p.techScore);
+    }
+    for (const e of (state.pb || [])) {
+      if (e.type !== 'tech' || e.to == null) continue;
+      if (e.uid ? e.uid !== uid : keyOf(e) !== keyOf(s)) continue;
+      put(dayKey(e.at), e.to);
+    }
+  }
+  if (s && s.played && s.techScore != null) {
+    const today = dayKey(data && data.fetchedAt) || dayKey(Date.now());
+    if (byDay.size === 0 || (byDay.has(today) && s.techScore > byDay.get(today))) {
+      put(today, s.techScore);
+    } else if (today) {
+      // 最新の取り込み時点で自己ベストが履歴の最大値より高ければ、その日の自己ベストとして補完
+      const maxRecorded = Math.max(...byDay.values());
+      if (s.techScore > maxRecorded) put(today, s.techScore);
+    }
+  }
+  return [...byDay.entries()]
+    .sort((a, b) => (a[0] < b[0] ? -1 : a[0] > b[0] ? 1 : 0))
+    .map(([day, score]) => {
+      const [y, m, d] = day.split('-').map(Number);
+      const x = new Date(y, m - 1, d, 12, 0, 0).getTime();
+      return { day, x, y: score, label: `${y}/${String(m).padStart(2, '0')}/${String(d).padStart(2, '0')}  ${score.toLocaleString('ja-JP')}` };
+    });
+}
 
 // ---------- 計算 ----------
 export function derive(base, overrides) {
@@ -194,6 +248,24 @@ export function ingest(input) {
     });
   }
   const comp = derive(data, S.overrides).comp;
+  // 日別の自己ベストをスコア推移に記録する
+  if (!S.scoreHistory) S.scoreHistory = {};
+  const today = dayKey(at) || dayKey(Date.now());
+  for (const p of (data.playlog || [])) {
+    if (p.techScore == null) continue;
+    const cands = uidsFor(p);
+    const uid = cands.length === 1 ? cands[0] : cands.find((u) => curBest[u].ts === p.techScore) || cands[0];
+    if (uid) upsertDaily(S.scoreHistory, uid, dayKey(p.date) || today, p.techScore);
+  }
+  for (const [u, c] of Object.entries(curBest)) {
+    if (c.ts == null) continue;
+    const list = S.scoreHistory[u];
+    const b = prevBest && prevBest[u];
+    const hasToday = list && list.some((e) => e.d === today);
+    if (!list || !list.length || !b || c.ts > b.ts || hasToday) {
+      upsertDaily(S.scoreHistory, u, today, c.ts);
+    }
+  }
   S.plays = S.plays.concat(newPlays).sort((a, b) => parseDate(b.date) - parseDate(a.date));
   S.pb = S.pb.concat(events.map((e) => ({ ...e, importedAt: at })));
   S.ratings = S.ratings.filter((r) => r.at !== at)
@@ -278,11 +350,18 @@ export function mergeSnapshots(local, remote) {
   const ratings = [...ratingMap.values()].sort((a, b) => Date.parse(a.at) - Date.parse(b.at));
 
   const overrides = { ...(rs.overrides || {}), ...(ls.overrides || {}) };
+  const scoreHistory = {};
+  for (const src of [rs.scoreHistory, ls.scoreHistory]) {
+    if (!src) continue;
+    for (const [uid, list] of Object.entries(src)) {
+      for (const e of (list || [])) upsertDaily(scoreHistory, uid, e.d, e.s);
+    }
+  }
   const lastBackupAt = !ls.lastBackupAt ? rs.lastBackupAt
     : !rs.lastBackupAt ? ls.lastBackupAt
     : (Date.parse(rs.lastBackupAt) || 0) > (Date.parse(ls.lastBackupAt) || 0) ? rs.lastBackupAt : ls.lastBackupAt;
 
-  const state = { latest, ratings, pb, plays, overrides };
+  const state = { latest, ratings, pb, plays, overrides, scoreHistory };
   if (lastBackupAt) state.lastBackupAt = lastBackupAt;
   if (ls.forceCards !== undefined) state.forceCards = ls.forceCards;
 

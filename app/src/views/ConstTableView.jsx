@@ -354,8 +354,8 @@ export function ConstTableView({ data, openChart, notify }) {
         <Banner status="info" collapsible={false} title="全曲カタログを読み込んでいます…" description="otoge-db.net から全譜面の定数データを取得しています。" />
       )}
       {missingJackets > 0 && (
-        <Banner status="info" collapsible={false} title={`ジャケット未取得の譜面が ${fmt(missingJackets)} 件あります`}
-          description="「データ取り込み」からブックマークレットを再実行すると、マイ定数表のジャケット画像も順次取得されます（取得済みのものは次回以降スキップされます）。" />
+        <Banner status="info" collapsible={false} title={`PNG画像化用の保存済みジャケットが未取得の譜面が ${fmt(missingJackets)} 件あります`}
+          description="画面上の表示はオンゲキNETから直接ジャケットを読み込みます。PNGで保存・コピーするときにもジャケットを含める場合は、「データ取り込み」からブックマークレットを再実行してください。" />
       )}
 
       {/* 達成サマリー */}
@@ -389,7 +389,7 @@ export function ConstTableView({ data, openChart, notify }) {
                   chart={chart}
                   overlay={overlay}
                   settings={settings}
-                  jacket={settings.copyrightMode ? null : store.jacketOf(chart)}
+                  jacket={settings.copyrightMode ? null : (store.jacketOf(chart) || chart.jacketUrl || null)}
                   onOpen={chart.played ? () => openChart(chart.uid) : null}
                 />
               ))}
@@ -402,6 +402,8 @@ export function ConstTableView({ data, openChart, notify }) {
 }
 
 function SongTile({ chart, overlay, settings, jacket, onOpen }) {
+  const [imgFailed, setImgFailed] = useState(false);
+  useEffect(() => { setImgFailed(false); }, [jacket]);
   const { isAB, isFC, isFB } = lampFlags(chart);
   const showAB = settings.markerAB && isAB;
   const showFC = settings.markerFC && isFC && !showAB;
@@ -418,8 +420,8 @@ function SongTile({ chart, overlay, settings, jacket, onOpen }) {
       onClick={onOpen || undefined}
     >
       <div className="og-ct-inner">
-        {jacket ? (
-          <img src={jacket} alt={chart.title} className="og-ct-img" loading="lazy" />
+        {jacket && !imgFailed ? (
+          <img src={jacket} alt={chart.title} className="og-ct-img" loading="lazy" referrerPolicy="no-referrer" onError={() => setImgFailed(true)} />
         ) : (
           <div className="og-ct-ph">
             <span className="og-ct-ph-diff">{DIFF_SHORT[chart.diff]}</span>

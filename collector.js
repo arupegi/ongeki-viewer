@@ -176,7 +176,8 @@
         if (!el.matches('.basic_btn')) continue;
         const title = txt(el.querySelector('.music_label'));
         const level = txt(el.querySelector('.score_level'));
-        const e = { title, genre, diff: df.name, level, played: false };
+        const idxEl = el.querySelector('input[name="idx"]');
+        const e = { title, genre, diff: df.name, level, played: false, _idx: idxEl ? idxEl.value : null };
         const tbl = el.querySelector('table.score_table');
         if (tbl) {
           const vals = [...tbl.querySelectorAll('tr:nth-child(2) td')].map(txt);
@@ -381,8 +382,54 @@
     return out;
   }
 
+  // ---------- オンゲキNET楽曲詳細からジャケットURLを補完（otoge-db 未登録曲向け） ----------
+  async function fillMissingJacketsFromNet(scores, playlog) {
+    const norm = (s) => String(s || '').normalize('NFKC').replace(/\s+/g, '').toLowerCase();
+    const fromPlaylog = new Map();
+    for (const p of (playlog || [])) {
+      if (p.title && p.jacketUrl) fromPlaylog.set(norm(p.title), p.jacketUrl);
+    }
+    for (const s of scores) {
+      if (!s.jacketUrl) {
+        const u = fromPlaylog.get(norm(s.title));
+        if (u) s.jacketUrl = u;
+      }
+    }
+    // まだ jacketUrl が無いプレイ済み曲は、オンゲキNETの楽曲詳細ページから直接取得する
+    const missingByTitle = new Map();
+    for (const s of scores) {
+      if (s.played && !s.jacketUrl && s._idx) {
+        const k = norm(s.title);
+        if (!missingByTitle.has(k)) missingByTitle.set(k, s._idx);
+      }
+    }
+    const targets = [...missingByTitle.entries()].slice(0, 30);
+    if (targets.length) {
+      log(`オンゲキNETから未登録曲ジャケットURL取得: 0/${targets.length}`, 'netjacket');
+      let done = 0;
+      const found = new Map();
+      await pool(targets, CONCURRENCY, async ([k, idx]) => {
+        try {
+          const d = await get(`/record/musicDetail/?idx=${encodeURIComponent(idx)}`);
+          const img = d.querySelector('img[src*="/img/music/"], img[src*="/music/"]');
+          const u = img ? abs(img.getAttribute('src')) : null;
+          if (u) found.set(k, u);
+        } catch (e) { console.warn('musicDetail jacket', idx, e); }
+        log(`オンゲキNETから未登録曲ジャケットURL取得: ${++done}/${targets.length}`, 'netjacket');
+      });
+      for (const s of scores) {
+        if (!s.jacketUrl) {
+          const u = found.get(norm(s.title));
+          if (u) s.jacketUrl = u;
+        }
+      }
+    }
+    for (const s of scores) delete s._idx;
+    return [...fromPlaylog.values()];
+  }
+
   // ---------- 譜面定数（otoge-db） ----------
-  async function attachConstants(scores, ratingTarget, dbPromise) {
+  async function attachConstants(scores, ratingTarget, playlog, dbPromise) {
     log('譜面定数データの照合（otoge-db.net）');
     const db = await dbPromise;
     if (!db) return { ok: false, error: 'otoge-db.net のデータを取得できませんでした' };
@@ -427,13 +474,14 @@
     for (const s of scores) {
       s.isNew = netNewKeys.has(s.diff + ':' + norm(s.title)) || !s.dateAdded || s.dateAdded >= threshold;
     }
-    // 優先度付きのジャケットURL一覧（1: レート対象曲・次点候補 → 2: プレイ済み曲（高定数順） → 3: 全曲の残り（高定数順））
+    const playlogJacketUrls = await fillMissingJacketsFromNet(scores, playlog);
+    // 優先度付きのジャケットURL一覧（1: レート対象曲・次点候補 → 2: プレイ履歴・プレイ済み曲（高定数順） → 3: 全曲の残り（高定数順））
     const rtJacketUrls = new Set();
     Object.values(ratingTarget).flat().forEach((e) => {
       (byTitle.get(norm(e.title)) || []).filter((m) => (e.diff === 'LUNATIC') === (m.lunatic === '1') && m['lev_' + DK[e.diff]] === e.level)
         .forEach((m) => { if (m.image_url) rtJacketUrls.add(`${BASE}/img/music/${m.image_url}`); });
     });
-    const playedJacketUrls = [];
+    const playedJacketUrls = [...playlogJacketUrls];
     scores.filter((s) => s.played && s.jacketUrl)
       .sort((a, b) => (b.const || 0) - (a.const || 0))
       .forEach((s) => { playedJacketUrls.push(s.jacketUrl); });
@@ -559,8 +607,8 @@
     const scoresP = scoreDiffsP.then((diffs) => fetchScores(diffs));
     const ratingTargetP = fetchRatingTarget();
     const playerP = fetchPlayer();
-    // ジャケット: 譜面定数の照合が済みしだい、カードの性能を読むのと並行して取る（画像は別の間隔で読む）
-    const constP = Promise.all([scoresP, ratingTargetP]).then(([sc, rt]) => attachConstants(sc, rt, dbP));
+    // ジャケット: 譜面定数の照合とオンゲキNETからの補完が済みしだい、カードの性能を読むのと並行して取る（画像は別の間隔で読む）
+    const constP = Promise.all([scoresP, ratingTargetP, playlogP]).then(([sc, rt, pl]) => attachConstants(sc, rt, pl, dbP));
     const jacketsP = Promise.all([constP, viewerP]).then(([ci, v]) => {
       const knownPlayedUrls = (v && v.playedJackets ? v.playedJackets : []).map((n) => `${BASE}/img/music/${n}`);
       const allUrls = [...(ci.rtJacketUrls || []), ...(ci.playedJacketUrls || []), ...knownPlayedUrls, ...(ci.catalogJacketUrls || [])];

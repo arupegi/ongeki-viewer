@@ -20,6 +20,7 @@ export function ChartDialog({ uid, data, S, onClose, openPlay, notify }) {
   const c = data.byUid.get(uid) || { ...s, techRate: null, platRate: null, plat: R.platinumStars(s.platinum) };
   const plays = S.plays.filter((p) => store.keyOf(p) === store.keyOf(s) && (!uid.includes('#') || (store.chartForPlay(data.scores, p) || {}).uid === uid))
     .sort((a, b) => store.parseDate(a.date) - store.parseDate(b.date));
+  const dailyPoints = store.scoreHistoryOf(S, data, uid);
   const events = S.pb.filter((e) => (e.uid ? e.uid === uid : store.keyOf(e) === store.keyOf(s))).sort((a, b) => evTime(b) - evTime(a));
   const pbEv = events.find((e) => e.type === 'tech' && e.to === s.techScore && e.detail);
   const pbKeys = new Set(S.pb.filter((e) => e.playKey).map((e) => e.playKey));
@@ -67,9 +68,21 @@ export function ChartDialog({ uid, data, S, onClose, openPlay, notify }) {
         </section>
 
         <section>
+          <Heading level={3}>スコア推移（日別自己ベスト・{dailyPoints.length}日分）</Heading>
+          <LineChart
+            points={dailyPoints}
+            fmtY={(v) => Math.round(v).toLocaleString('ja-JP')}
+            minPad={500}
+            label="日別自己ベストのスコア推移"
+            empty={dailyPoints.length === 1
+              ? `${dailyPoints[0].day.replace(/-/g, '/')} の自己ベスト（${fmt(dailyPoints[0].y)}）を登録済みです。別日に記録が増えると推移グラフが表示されます。`
+              : '日別の自己ベストが2日分以上記録されると推移グラフが表示されます。'}
+          />
+        </section>
+
+        <section>
           <Heading level={3}>記録されたプレイ（{plays.length}回）</Heading>
-          <LineChart points={plays.filter((p) => p.techScore != null).map((p) => ({ x: store.parseDate(p.date), y: p.techScore, label: `${p.date}  ${fmt(p.techScore)}` }))}
-            fmtY={(v) => Math.round(v).toLocaleString('ja-JP')} minPad={500} label="スコア推移" empty="プレイが2回以上記録されると推移グラフが表示されます。" />
+          {plays.length === 0 && <Muted>プレイ履歴はまだ記録されていません。</Muted>}
           <div className="og-timeline">
             {plays.slice().reverse().slice(0, 20).map((p) => (
               <button type="button" key={store.playKey(p)} className="og-ev og-ev-btn" onClick={() => { onClose(); openPlay(store.playKey(p)); }}>
